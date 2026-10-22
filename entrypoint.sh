@@ -98,6 +98,9 @@ if [ "${HERDR_AUTOSTART:-1}" != "0" ]; then
             exit 0
         fi
         # Absolute path on purpose: /root/.local/bin is not on this script's PATH.
+        # SHELL is not set in the container's env (Docker doesn't set it), and herdr
+        # falls back to $SHELL then /bin/sh for new panes - so pin it to root's zsh.
+        export SHELL=/usr/bin/zsh
         exec /root/.local/bin/herdr server
     ) > /var/log/herdr-server.log 2>&1 &
 fi
