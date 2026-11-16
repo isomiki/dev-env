@@ -1,6 +1,6 @@
 # Remote dev sandbox
 
-Debian container with SSH + the usual dev tooling (git, node 24 via fnm, pnpm, bun, python, ruby via rbenv, nvim, tmux, zsh, eza, ranger) and AI agents (claude-code, codex, grok, opencode, omp, openclaw) preinstalled. Docker-in-Docker enabled.
+Debian container with SSH + the usual dev tooling (git, node 24 via fnm, pnpm, bun, python + pipx, ruby via rbenv, nvim, tmux, zsh, eza, ranger) and AI agents (claude-code, codex, grok, opencode, omp, openclaw) preinstalled. Docker-in-Docker enabled.
 
 Also includes [Orca](https://github.com/stablyai/orca) (v1.4.197, headless server + CLI) and [Herdr](https://herdr.dev/docs/install/) (terminal agent multiplexer). Orca is baked into the image and its headless server auto-starts with the container; Herdr installs on first boot into the persistent home volume alongside the agent CLIs, and its headless server can auto-start with the container (log: `/var/log/herdr-server.log`) — on by default, and switched off (`HERDR_AUTOSTART=0`) once the ai-zone VM's herdr is the only one and voiceline reaches it through the [herdr bridge](#activation-deploy-only-when-the-ai-zone-vm-side-is-ready). Installation output is in `/var/log/agent-install.log`.
 
