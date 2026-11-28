@@ -110,7 +110,13 @@ ENV BUN_INSTALL=/usr/local/bun
 ENV PATH="$BUN_INSTALL/bin:$PATH"
 RUN curl -fsSL https://bun.sh/install | bash -s "bun-v1.3.14" \
     && printf 'export BUN_INSTALL=%s\nexport PATH="$BUN_INSTALL/bin:$PATH"\n' "$BUN_INSTALL" \
-        > /etc/profile.d/bun.sh
+        > /etc/profile.d/bun.sh \
+    # profile.d only covers login/interactive shells and sshd doesn't inherit
+    # the Docker ENV, so non-interactive `ssh dev <cmd>` (and scripts it runs,
+    # e.g. voiceline-daemon.sh) would not find bun. /usr/local/bin is on every
+    # default PATH.
+    && ln -s "$BUN_INSTALL/bin/bun" /usr/local/bin/bun \
+    && ln -s "$BUN_INSTALL/bin/bunx" /usr/local/bin/bunx
 
 # Convenience CLI tools — no build dependents, so they live here at the cheap tail.
 # Add/remove tools on this line and only this layer (+ the COPY below) rebuilds;
