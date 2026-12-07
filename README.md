@@ -2,7 +2,7 @@
 
 Debian container with SSH + the usual dev tooling (git, node 24 via fnm, pnpm, bun, python, ruby via rbenv, nvim, tmux, zsh, eza, ranger) and AI agents (claude-code, codex, grok, opencode, omp, openclaw) preinstalled. Docker-in-Docker enabled.
 
-Also includes [Orca](https://github.com/stablyai/orca) (v1.4.197, headless server + CLI) and [Herdr](https://herdr.dev/docs/install/) (terminal agent multiplexer). Orca is baked into the image and its headless server auto-starts with the container; Herdr installs on first boot into the persistent home volume alongside the agent CLIs, and its headless server can auto-start with the container (log: `/var/log/herdr-server.log`) — but that is **off by default** (`HERDR_AUTOSTART=0`): the ai-zone VM's herdr is the only one, and voiceline reaches it through the [herdr bridge](#activation-deploy-only-when-the-ai-zone-vm-side-is-ready). Installation output is in `/var/log/agent-install.log`.
+Also includes [Orca](https://github.com/stablyai/orca) (v1.4.197, headless server + CLI) and [Herdr](https://herdr.dev/docs/install/) (terminal agent multiplexer). Orca is baked into the image and its headless server auto-starts with the container; Herdr installs on first boot into the persistent home volume alongside the agent CLIs, and its headless server can auto-start with the container (log: `/var/log/herdr-server.log`) — on by default, and switched off (`HERDR_AUTOSTART=0`) once the ai-zone VM's herdr is the only one and voiceline reaches it through the [herdr bridge](#activation-deploy-only-when-the-ai-zone-vm-side-is-ready). Installation output is in `/var/log/agent-install.log`.
 
 Also includes [voiceline](https://github.com/isomiki/voiceline) — a realtime voice line in front of those agents, served from the same container. It is not baked in: clone it onto the home volume and the entrypoint starts it on boot. See [Voiceline](#voiceline).
 
@@ -81,7 +81,7 @@ Logs: `/root/.config/voiceline/voiceline.log` (daemon + server output) and `/var
 
 ## Activation (deploy only when the ai-zone VM side is ready)
 
-The ai-zone VM holds the only herdr. voiceline here reaches it through a **VM-initiated reverse SSH unix-socket forward**, logging in as `herdr-bridge`: a system user baked into the image (`herdr-bridge.sh`) that has no shell, no command execution, no TTY, no TCP/agent/X11 forwarding, and may only create the remote unix-socket forward (`Match User herdr-bridge` at the end of `sshd_config`). The image and sshd config are inert until a key is published, so deploying early is safe, but the steps below only make sense once the VM's forward unit exists.
+The ai-zone VM holds the only herdr. voiceline here reaches it through a **VM-initiated reverse SSH unix-socket forward**, logging in as `herdr-bridge`: a system user baked into the image (`herdr-bridge.sh`) that has no shell, no command execution, no TTY, no TCP/agent/X11 forwarding, and may only create the remote unix-socket forward (`Match User herdr-bridge` at the end of `sshd_config`). Deploying this branch early is inert: until a key is published nobody can log in as `herdr-bridge`, and `HERDR_AUTOSTART` keeps its default `1`, so this container's herdr and voiceline carry on as before. Do the steps below only once the VM's forward unit exists.
 
 1. In the VM, generate the bridge key (used for nothing else) and copy its **public** half. Put it, one line, in the persistent volume:
 
@@ -90,14 +90,26 @@ The ai-zone VM holds the only herdr. voiceline here reaches it through a **VM-in
    echo 'ssh-ed25519 AAAA... herdr-bridge@ai-zone' > /root/.config/herdr-bridge/authorized_keys
    ```
 
-   The entrypoint copies it on each boot to `/etc/ssh/authorized_keys.d/herdr-bridge` (root-owned, 0644) because sshd reads a user's `AuthorizedKeysFile` as that user, and `/root` is mode 700. Removing the file (or emptying it) and redeploying disables the bridge login. To apply a key change without a redeploy: `/usr/local/sbin/herdr-bridge sync-key` (sshd re-reads the file on every login).
-2. Redeploy the service via Coolify (the container filesystem outside `/root` and `/var/lib/docker` is rebuilt on every deploy; `HERDR_AUTOSTART` now defaults to `0`).
-3. Point voiceline at the forwarded socket and restart it:
+   The entrypoint copies it on each boot to `/etc/ssh/authorized_keys.d/herdr-bridge` (root-owned, 0644) because sshd reads a user's `AuthorizedKeysFile` as that user, and `/root` is mode 700. A missing, empty or whitespace-only file means no key. To apply a key change without a redeploy: `/usr/local/sbin/herdr-bridge sync-key` (sshd re-reads the file on every login).
+
+   **Revocation:** empty or delete the file, then run `sync-key` (or redeploy). That removes the key *and* kills any live `herdr-bridge` session, so an already-established forward drops immediately.
+2. Set `HERDR_AUTOSTART=0` in the Coolify env for this service and redeploy (the container filesystem outside `/root` and `/var/lib/docker` is rebuilt on every deploy). This stops the VPS's own herdr; the VM's is then the only one.
+3. VM side: the forward's ssh target is the VPS host's published SSH port, **host `${SSH_PORT}` (default `2222`) → container 22** per `compose.yaml`, e.g. `ssh -N -p 2222 -R /home/herdr-bridge/herdr.sock:$HOME/.config/herdr/herdr.sock herdr-bridge@<vps>`. Pin the host key, don't trust-on-first-use: take it from the container (host keys persist on the volume) and put it in the VM's `known_hosts` with `StrictHostKeyChecking yes`:
+
+   ```bash
+   # in the dev-env container:
+   cat /root/.ssh/ssh_host_ed25519_key.pub   # -> "ssh-ed25519 AAAA..."
+   # in the VM, ~/.ssh/known_hosts (or a dedicated file used with -o UserKnownHostsFile):
+   [<vps>]:2222 ssh-ed25519 AAAA...
+   ```
+4. Point voiceline at the forwarded socket and restart it:
 
    ```bash
    echo 'HERDR_SOCKET_PATH=/home/herdr-bridge/herdr.sock' >> /root/.config/voiceline/env
    /root/projects/voiceline/bin/voiceline-daemon.sh restart
    ```
+
+Residual (accepted): `-R` lets the bridge user create a unix socket at any path it can write, which includes sticky world-writable directories such as `/tmp` and `/tmp/tmux-0`. It can squat a socket name there (a denial of service for whatever wanted that path); it cannot replace files it doesn't own. Restarting the container clears it, and nothing under `/root` is writable by it.
 
 Verify (from the dev-env container; the VM's forward unit must be running):
 
@@ -124,7 +136,7 @@ ssh herdr-bridge@dev                                      # from the VM, no -N: 
   - `CPUS` (optional) — vCPU cap for the container; leave headroom so the host stays responsive under load.
   - `VOICELINE_AUTOSTART` (optional, default `1`) — set to `0` to stop the entrypoint from starting voiceline, e.g. to run `bin/voiceline-daemon.sh` by hand while debugging. Any other value (or unset) starts it, if the clone is there.
   - `VOICELINE_DIR` (optional, default `/root/projects/voiceline`) — where voiceline is cloned on the home volume. The entrypoint starts `$VOICELINE_DIR/bin/voiceline-daemon.sh` from there and, if that script is missing, logs a line to `/var/log/voiceline-start.log` and skips it.
-  - `HERDR_AUTOSTART` (optional, default `0` in `compose.yaml`) — the ai-zone VM's herdr is the only one, so this container's own `herdr server` is off. Set to `1` to start it again; the entrypoint then starts it, once herdr's first-boot install has put the binary in `/root/.local/bin` (it waits up to ~2 min, then logs a line to `/var/log/herdr-server.log` and skips).
+  - `HERDR_AUTOSTART` (optional, default `1`) — set to `0` to stop the entrypoint from starting this container's own `herdr server`: do that once the ai-zone VM's herdr is the only one (see Activation), or to run it by hand while debugging. Any other value (or unset) starts it, once herdr's first-boot install has put the binary in `/root/.local/bin` (it waits up to ~2 min, then logs a line to `/var/log/herdr-server.log` and skips).
 
 ## Notes
 

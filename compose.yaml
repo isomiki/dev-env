@@ -26,9 +26,9 @@ services:
       - ORCA_PAIRING_ADDRESS=${ORCA_PAIRING_ADDRESS:-}
       - VOICELINE_AUTOSTART=${VOICELINE_AUTOSTART:-}
       - VOICELINE_DIR=${VOICELINE_DIR:-}
-      # Off by default: the ai-zone VM's herdr is the only one. voiceline reaches it
-      # through the herdr-bridge socket forward (see README, Activation).
-      - HERDR_AUTOSTART=${HERDR_AUTOSTART:-0}
+      # Default 1: deploying is inert until you activate the bridge. Set to 0 in the
+      # Coolify env once the ai-zone VM's herdr is the only one (README, Activation).
+      - HERDR_AUTOSTART=${HERDR_AUTOSTART:-1}
     volumes:
       - 'home:/root'
       - 'docker-data:/var/lib/docker'

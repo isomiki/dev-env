@@ -89,9 +89,8 @@ fi
 # foreground and restores the default session with its panes; other named sessions
 # stay stopped until `herdr --session <name>`. Attaching the TUI later just
 # connects to this server, and voiceline reconnects to it on its own. Logs to
-# /var/log/herdr-server.log. compose.yaml defaults HERDR_AUTOSTART to 0 (the ai-zone
-# VM's herdr is the only one; voiceline reaches it through the herdr-bridge forward);
-# set HERDR_AUTOSTART=1 to run this one again.
+# /var/log/herdr-server.log. Set HERDR_AUTOSTART=0 once the ai-zone VM's herdr is the
+# only one (voiceline reaches it through the herdr-bridge forward; README, Activation).
 if [ "${HERDR_AUTOSTART:-1}" != "0" ]; then
     (
         set +e

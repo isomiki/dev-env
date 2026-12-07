@@ -52,13 +52,26 @@ Match User $USER_NAME
 CONF
     ;;
 sync-key)
-    if [ -s "$VOLUME_KEYS" ]; then
+    # Non-blank-line check, not [ -s ]: a whitespace-only file must count as no key.
+    if [ -f "$VOLUME_KEYS" ] && grep -q '[^[:space:]]' "$VOLUME_KEYS"; then
         install -m 0644 -o root -g root "$VOLUME_KEYS" "$KEYS_DIR/$USER_NAME"
         echo "herdr-bridge: key(s) published from $VOLUME_KEYS"
     else
         # No key on the volume = bridge disabled. Also revokes a removed key.
         rm -f "$KEYS_DIR/$USER_NAME"
-        echo "herdr-bridge: no $VOLUME_KEYS; bridge login disabled"
+        # Removing the key only stops new logins; an established -N -R session would
+        # keep forwarding. Evict it: SIGTERM every process owned by the bridge uid
+        # (sshd's per-session child, so sshd unlinks the socket on exit). No procps in
+        # the image, so scan /proc.
+        uid=$(id -u "$USER_NAME")
+        for st in /proc/[0-9]*/status; do
+            [ -r "$st" ] || continue
+            if [ "$(awk '/^Uid:/ {print $2}' "$st" 2>/dev/null)" = "$uid" ]; then
+                pid=${st#/proc/}; pid=${pid%/status}
+                kill -TERM "$pid" 2>/dev/null || true
+            fi
+        done
+        echo "herdr-bridge: no key in $VOLUME_KEYS; bridge login disabled, live sessions dropped"
     fi
     ;;
 *)
