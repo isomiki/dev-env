@@ -21,6 +21,10 @@ if [ ! -f /root/.ssh/ssh_host_ed25519_key ]; then
     ssh-keygen -t rsa -b 4096 -f /root/.ssh/ssh_host_rsa_key -N ""
 fi
 
+# Publish the ai-zone VM's bridge key (source of truth on the /root volume) where sshd
+# can read it as user herdr-bridge. Non-fatal: must never keep sshd from starting.
+/usr/local/sbin/herdr-bridge sync-key || echo "herdr-bridge: sync-key failed"
+
 # Start the Docker daemon in the background (docker-in-docker)
 dockerd > /var/log/dockerd.log 2>&1 &
 
@@ -85,7 +89,9 @@ fi
 # foreground and restores the default session with its panes; other named sessions
 # stay stopped until `herdr --session <name>`. Attaching the TUI later just
 # connects to this server, and voiceline reconnects to it on its own. Logs to
-# /var/log/herdr-server.log. Set HERDR_AUTOSTART=0 to run it by hand instead.
+# /var/log/herdr-server.log. compose.yaml defaults HERDR_AUTOSTART to 0 (the ai-zone
+# VM's herdr is the only one; voiceline reaches it through the herdr-bridge forward);
+# set HERDR_AUTOSTART=1 to run this one again.
 if [ "${HERDR_AUTOSTART:-1}" != "0" ]; then
     (
         set +e

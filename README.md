@@ -2,7 +2,7 @@
 
 Debian container with SSH + the usual dev tooling (git, node 24 via fnm, pnpm, bun, python, ruby via rbenv, nvim, tmux, zsh, eza, ranger) and AI agents (claude-code, codex, grok, opencode, omp, openclaw) preinstalled. Docker-in-Docker enabled.
 
-Also includes [Orca](https://github.com/stablyai/orca) (v1.4.197, headless server + CLI) and [Herdr](https://herdr.dev/docs/install/) (terminal agent multiplexer). Orca is baked into the image and its headless server auto-starts with the container; Herdr installs on first boot into the persistent home volume alongside the agent CLIs, and its headless server auto-starts with the container too, restoring the default session (log: `/var/log/herdr-server.log`), so `herdr` CLI commands and voiceline work without opening the TUI first. Installation output is in `/var/log/agent-install.log`.
+Also includes [Orca](https://github.com/stablyai/orca) (v1.4.197, headless server + CLI) and [Herdr](https://herdr.dev/docs/install/) (terminal agent multiplexer). Orca is baked into the image and its headless server auto-starts with the container; Herdr installs on first boot into the persistent home volume alongside the agent CLIs, and its headless server can auto-start with the container (log: `/var/log/herdr-server.log`) — but that is **off by default** (`HERDR_AUTOSTART=0`): the ai-zone VM's herdr is the only one, and voiceline reaches it through the [herdr bridge](#activation-deploy-only-when-the-ai-zone-vm-side-is-ready). Installation output is in `/var/log/agent-install.log`.
 
 Also includes [voiceline](https://github.com/isomiki/voiceline) — a realtime voice line in front of those agents, served from the same container. It is not baked in: clone it onto the home volume and the entrypoint starts it on boot. See [Voiceline](#voiceline).
 
@@ -79,6 +79,35 @@ The entrypoint starts `$VOICELINE_DIR/bin/voiceline-daemon.sh start` on boot, un
 
 Logs: `/root/.config/voiceline/voiceline.log` (daemon + server output) and `/var/log/voiceline-start.log` (the entrypoint's autostart attempt).
 
+## Activation (deploy only when the ai-zone VM side is ready)
+
+The ai-zone VM holds the only herdr. voiceline here reaches it through a **VM-initiated reverse SSH unix-socket forward**, logging in as `herdr-bridge`: a system user baked into the image (`herdr-bridge.sh`) that has no shell, no command execution, no TTY, no TCP/agent/X11 forwarding, and may only create the remote unix-socket forward (`Match User herdr-bridge` at the end of `sshd_config`). The image and sshd config are inert until a key is published, so deploying early is safe, but the steps below only make sense once the VM's forward unit exists.
+
+1. In the VM, generate the bridge key (used for nothing else) and copy its **public** half. Put it, one line, in the persistent volume:
+
+   ```bash
+   install -d -m 700 /root/.config/herdr-bridge
+   echo 'ssh-ed25519 AAAA... herdr-bridge@ai-zone' > /root/.config/herdr-bridge/authorized_keys
+   ```
+
+   The entrypoint copies it on each boot to `/etc/ssh/authorized_keys.d/herdr-bridge` (root-owned, 0644) because sshd reads a user's `AuthorizedKeysFile` as that user, and `/root` is mode 700. Removing the file (or emptying it) and redeploying disables the bridge login. To apply a key change without a redeploy: `/usr/local/sbin/herdr-bridge sync-key` (sshd re-reads the file on every login).
+2. Redeploy the service via Coolify (the container filesystem outside `/root` and `/var/lib/docker` is rebuilt on every deploy; `HERDR_AUTOSTART` now defaults to `0`).
+3. Point voiceline at the forwarded socket and restart it:
+
+   ```bash
+   echo 'HERDR_SOCKET_PATH=/home/herdr-bridge/herdr.sock' >> /root/.config/voiceline/env
+   /root/projects/voiceline/bin/voiceline-daemon.sh restart
+   ```
+
+Verify (from the dev-env container; the VM's forward unit must be running):
+
+```bash
+ls -l /home/herdr-bridge/herdr.sock                       # socket appears once the VM connects (owner herdr-bridge, 0600; root can connect)
+tail -n 20 /root/.config/voiceline/voiceline.log          # voiceline connected to herdr through the socket
+sshd -T -C user=herdr-bridge,host=x,addr=127.0.0.1 | grep -Ei 'forward|tty|tunnel|forcecommand|authorizedkeysfile'
+ssh herdr-bridge@dev                                      # from the VM, no -N: must print "This account is currently not available" and give no shell
+```
+
 ## Setup
 
 - Not on Coolify? The service references named volumes `home→/root` and `docker-data→/var/lib/docker` but there's no top-level `volumes:` block (Coolify provisions them). Add one yourself, or `/root` (host keys, `authorized_keys`) and your Docker images won't persist.
@@ -95,7 +124,7 @@ Logs: `/root/.config/voiceline/voiceline.log` (daemon + server output) and `/var
   - `CPUS` (optional) — vCPU cap for the container; leave headroom so the host stays responsive under load.
   - `VOICELINE_AUTOSTART` (optional, default `1`) — set to `0` to stop the entrypoint from starting voiceline, e.g. to run `bin/voiceline-daemon.sh` by hand while debugging. Any other value (or unset) starts it, if the clone is there.
   - `VOICELINE_DIR` (optional, default `/root/projects/voiceline`) — where voiceline is cloned on the home volume. The entrypoint starts `$VOICELINE_DIR/bin/voiceline-daemon.sh` from there and, if that script is missing, logs a line to `/var/log/voiceline-start.log` and skips it.
-  - `HERDR_AUTOSTART` (optional, default `1`) — set to `0` to stop the entrypoint from starting `herdr server`, e.g. to run it by hand while debugging. Any other value (or unset) starts it, once herdr's first-boot install has put the binary in `/root/.local/bin` (it waits up to ~2 min, then logs a line to `/var/log/herdr-server.log` and skips).
+  - `HERDR_AUTOSTART` (optional, default `0` in `compose.yaml`) — the ai-zone VM's herdr is the only one, so this container's own `herdr server` is off. Set to `1` to start it again; the entrypoint then starts it, once herdr's first-boot install has put the binary in `/root/.local/bin` (it waits up to ~2 min, then logs a line to `/var/log/herdr-server.log` and skips).
 
 ## Notes
 

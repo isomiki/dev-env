@@ -149,6 +149,14 @@ RUN arch="$(dpkg --print-architecture)" \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /tmp/orca.deb
 
+# Restricted `herdr-bridge` user for the ai-zone VM's reverse unix-socket forward
+# (voiceline <-> the VM's herdr). Kept at the tail so it never invalidates the Ruby
+# compile; sshd config lives in the script. The key itself is published at boot.
+COPY herdr-bridge.sh /usr/local/sbin/herdr-bridge
+RUN chmod 0755 /usr/local/sbin/herdr-bridge \
+    && /usr/local/sbin/herdr-bridge install \
+    && sshd -t
+
 # Start
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
